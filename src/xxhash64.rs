@@ -583,6 +583,16 @@ mod serialize_impl {
             } = shim;
             let Core { v1, v2, v3, v4 } = core;
 
+            // The buffer is flushed into the accumulators as soon as it
+            // fills, so a serialized hasher always has fewer buffered
+            // bytes than the buffer holds. Anything else is malformed and
+            // would panic when the buffer is next accessed.
+            if buffer_usage >= buffer.len() {
+                return Err(<D::Error as serde::de::Error>::custom(
+                    "buffer_usage is out of range",
+                ));
+            }
+
             let mut buffer_data = BufferData::new();
             buffer_data.bytes_mut().copy_from_slice(&buffer);
 
@@ -695,5 +705,23 @@ mod serialize_impl {
 
             Ok(())
         }
+        #[test]
+        fn test_deserialization_rejects_out_of_range_buffer_usage() -> Result {
+            let mut hasher = Hasher::with_seed(0);
+            hasher.write(b"Hello, world!\0");
+
+            // `buffer_usage` is the number of buffered bytes, so it must be
+            // smaller than the 32-byte buffer. Serialized data claiming
+            // otherwise used to deserialize into a hasher that panicked on
+            // the next `write` or `finish`.
+            for usage in [32, 32 + 1, usize::MAX] {
+                let mut value = serde_json::to_value(&hasher)?;
+                value["buffer_usage"] = usage.into();
+                let result: Result<Hasher> = serde_json::from_value(value);
+                assert!(result.is_err(), "buffer_usage {usage} must be rejected");
+            }
+            Ok(())
+        }
+
     }
 }
